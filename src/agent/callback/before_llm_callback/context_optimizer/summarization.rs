@@ -158,7 +158,7 @@ impl ContextOptimizer {
     }
 
     async fn generate_summary(&self, history: &str) -> anyhow::Result<String> {
-        let client = async_openai::Client::new();
+        let client = crate::llm::client::create_llm_client()?;
         let request = CreateChatCompletionRequestArgs::default()
             .model(self.model.clone())
             .messages(vec![
@@ -171,10 +171,12 @@ impl ContextOptimizer {
                     .build()?
                     .into(),
             ])
-            .max_tokens(512u32)
+            .max_tokens(2048u32)
             .build()?;
 
-        let response = client.chat().create(request).await?;
+        let response =
+            crate::llm::client::retry_llm(|| async { client.chat().create(request.clone()).await })
+                .await?;
         Ok(response
             .choices
             .into_iter()

@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use study_agent::{
-    constant::{self, FINAL_ANSWER_TOOL_NAME},
+    constant::FINAL_ANSWER_TOOL_NAME,
     gaia::{
         dataset::{download_gaia_dataset_attachments, load_gaia_dataset},
         evaluator::{evaluate_gaia_single, evaluate_gaia_single_with_tools},
         model::{GaiaEvalResult, GaiaOutput, GaiaRow},
     },
-    llm::semaphore::get_semaphore,
+    llm::{client::gemini_model, semaphore::get_semaphore},
     tool::{build_toolbox, final_answer::FinalAnswerTool},
 };
 use tokio::task::JoinSet;
@@ -25,7 +25,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 pub async fn gaia_experiment() -> anyhow::Result<()> {
-    let model = constant::GPT_6_LUNA_PRO_MODEL;
+    let model = gemini_model();
     let problems = load_gaia_dataset().await?;
     download_gaia_dataset_attachments().await?;
 
@@ -44,9 +44,10 @@ pub async fn gaia_experiment() -> anyhow::Result<()> {
 
     for problem in problems.iter() {
         let problem = problem.clone();
+        let model = model.clone();
         set.spawn(async move {
             let _permit = get_semaphore().acquire().await?;
-            let eval = evaluate_gaia_single(problem, model).await;
+            let eval = evaluate_gaia_single(problem, &model).await;
             // drop(permit);
             Ok::<_, anyhow::Error>(eval)
         });
@@ -91,9 +92,10 @@ pub async fn gaia_experiment() -> anyhow::Result<()> {
     for problem in problems.iter() {
         let problem = problem.clone();
         let toolbox = toolbox.clone();
+        let model = model.clone();
         set.spawn(async move {
             let _permit = get_semaphore().acquire().await?;
-            let eval = evaluate_gaia_single_with_tools(problem, model, toolbox).await;
+            let eval = evaluate_gaia_single_with_tools(problem, &model, toolbox).await;
             // drop(permit);
             Ok::<_, anyhow::Error>(eval)
         });

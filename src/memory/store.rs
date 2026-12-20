@@ -97,7 +97,17 @@ impl TaskMemoryStore {
             .into_iter()
             .filter_map(|(mem, embedding_json)| {
                 match serde_json::from_str::<Vec<f32>>(&embedding_json) {
-                    Ok(embedding) => Some((mem, embedding)),
+                    Ok(embedding) if embedding.len() == query_embedding.len() => {
+                        Some((mem, embedding))
+                    }
+                    Ok(embedding) => {
+                        tracing::warn!(
+                            "skipping memory with mismatched embedding dimension: stored={}, query={}",
+                            embedding.len(),
+                            query_embedding.len()
+                        );
+                        None
+                    }
                     Err(e) => {
                         tracing::warn!("skipping memory with corrupt embedding: {e}");
                         None
@@ -150,6 +160,18 @@ mod tests {
         let store = TaskMemoryStore::open(":memory:")?;
         let results = store.query(&[1.0, 0.0], 5)?;
         assert!(results.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn query_skips_mismatched_embedding_dimensions() -> anyhow::Result<()> {
+        let store = TaskMemoryStore::open(":memory:")?;
+        store.add("old-dim", &sample_memory("old 2-dim"), &[1.0, 0.0])?;
+        store.add("new-dim", &sample_memory("new 3-dim"), &[0.0, 1.0, 0.0])?;
+
+        let results = store.query(&[0.0, 1.0, 0.0], 5)?;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].1.task_summary, "new 3-dim");
         Ok(())
     }
 }

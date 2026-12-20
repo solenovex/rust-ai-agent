@@ -3,11 +3,17 @@ use std::{collections::HashMap, sync::Arc};
 use async_openai::types::chat::{ChatCompletionTool, ChatCompletionTools, FunctionObjectArgs};
 
 use crate::{
-    agent::context::ExecutionContext, tool::{
-        calculator::CalculatorTool, failing_tools::AlwaysFailingWikipediaTool, file::{
+    agent::context::ExecutionContext,
+    tool::{
+        calculator::CalculatorTool,
+        file::{
             delete::DeleteFileTool, list::ListFileTool, read::ReadFileTool,
             read_media::ReadMediaTool, unzip::UnzipFileTool,
-        }, mcp::{client::McpClient, mcp_tool::McpTool}, planning::CreateTasksTool, reflection::ReflectionTool, web_search::WebSearchTool,
+        },
+        mcp::{client::McpClient, mcp_tool::McpTool},
+        planning::CreateTasksTool,
+        reflection::ReflectionTool,
+        web_search::WebSearchTool,
     },
 };
 
@@ -41,10 +47,12 @@ pub trait Tool: Send + Sync {
     }
 
     fn definition(&self) -> anyhow::Result<ChatCompletionTools> {
+        let mut parameters = self.parameters();
+        crate::llm::client::sanitize_json_schema(&mut parameters);
         let function = FunctionObjectArgs::default()
             .name(self.name())
             .description(self.description())
-            .parameters(self.parameters())
+            .parameters(parameters)
             .build()
             .map_err(|e| {
                 anyhow::anyhow!("Failed to build tool definition for {}: {e}", self.name())
@@ -69,13 +77,25 @@ pub async fn build_toolbox() -> anyhow::Result<ToolBox> {
         Box::new(ReadMediaTool),
         Box::new(CreateTasksTool),
         Box::new(ReflectionTool),
-
-        Box::new(AlwaysFailingWikipediaTool)
     ];
 
-    let mcp_client = Arc::new(McpClient::connect().await?);
-    for tool in mcp_client.list_tools().await? {
-        tools.push(Box::new(McpTool::new(mcp_client.clone(), tool)));
+    match McpClient::connect().await {
+        Ok(mcp_client) => {
+            let mcp_client = Arc::new(mcp_client);
+            match mcp_client.list_tools().await {
+                Ok(mcp_tools) => {
+                    for tool in mcp_tools {
+                        tools.push(Box::new(McpTool::new(mcp_client.clone(), tool)));
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!("Failed to list MCP tools, continuing with built-in tools: {err}");
+                }
+            }
+        }
+        Err(err) => {
+            tracing::warn!("MCP server connection failed, continuing with built-in tools: {err}");
+        }
     }
 
     Ok(tools

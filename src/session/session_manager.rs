@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, MutexGuard},
+};
 
 use crate::session::model::Session;
 
@@ -24,6 +27,12 @@ impl InMemorySessionManager {
             sessions: Mutex::new(HashMap::new()),
         }
     }
+
+    fn lock_sessions(&self) -> anyhow::Result<MutexGuard<'_, HashMap<String, Session>>> {
+        self.sessions
+            .lock()
+            .map_err(|_| anyhow::anyhow!("session store mutex poisoned"))
+    }
 }
 
 impl Default for InMemorySessionManager {
@@ -35,7 +44,7 @@ impl Default for InMemorySessionManager {
 #[async_trait::async_trait]
 impl SessionManager for InMemorySessionManager {
     async fn create(&self, session_id: &str, user_id: Option<&str>) -> anyhow::Result<Session> {
-        let mut guard = self.sessions.lock().unwrap();
+        let mut guard = self.lock_sessions()?;
         match guard.entry(session_id.to_owned()) {
             std::collections::hash_map::Entry::Occupied(_) => {
                 anyhow::bail!("session already exists: {session_id}")
@@ -49,11 +58,11 @@ impl SessionManager for InMemorySessionManager {
     }
 
     async fn get(&self, session_id: &str) -> anyhow::Result<Option<Session>> {
-        Ok(self.sessions.lock().unwrap().get(session_id).cloned())
+        Ok(self.lock_sessions()?.get(session_id).cloned())
     }
 
     async fn save(&self, session: Session) -> anyhow::Result<()> {
-        let mut guard = self.sessions.lock().unwrap();
+        let mut guard = self.lock_sessions()?;
         guard.insert(session.session_id.clone(), session);
         Ok(())
     }
@@ -63,7 +72,7 @@ impl SessionManager for InMemorySessionManager {
         session_id: &str,
         user_id: Option<&str>,
     ) -> anyhow::Result<Session> {
-        let mut guard = self.sessions.lock().unwrap();
+        let mut guard = self.lock_sessions()?;
         let session = guard
             .entry(session_id.to_owned())
             .or_insert_with(|| Session::new(session_id.to_owned(), user_id.map(str::to_string)))

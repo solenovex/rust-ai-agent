@@ -31,10 +31,12 @@ impl Session {
 
     pub fn add_event(&mut self, event: AgentEvent) {
         self.events.push(event);
+        self.updated_at = Utc::now();
     }
 
     pub fn add_pending_tool_call(&mut self, pending_tool_call: PendingToolCall) {
         self.pending_tool_calls.push(pending_tool_call);
+        self.updated_at = Utc::now();
     }
 }
 

@@ -32,7 +32,8 @@ async fn solve_problem(
     user_prompt: &str,
 ) -> anyhow::Result<GaiaOutput> {
     let schema = schemars::schema_for!(GaiaOutput);
-    let schema_json = serde_json::to_value(&schema)?;
+    let mut schema_json = serde_json::to_value(&schema)?;
+    crate::llm::client::sanitize_json_schema(&mut schema_json);
     let response_format_setting = ResponseFormat::JsonSchema {
         json_schema: ResponseFormatJsonSchema {
             description: Some("GAIA problem solving output".into()),
@@ -42,7 +43,7 @@ async fn solve_problem(
         },
     };
 
-    let client = async_openai::Client::new();
+    let client = crate::llm::client::create_llm_client()?;
     let request = CreateChatCompletionRequestArgs::default()
         .model(model)
         .messages([
@@ -58,7 +59,9 @@ async fn solve_problem(
         .response_format(response_format_setting)
         .build()?;
 
-    let response = client.chat().create(request).await?;
+    let response =
+        crate::llm::client::retry_llm(|| async { client.chat().create(request.clone()).await })
+            .await?;
 
     let choice = response
         .choices

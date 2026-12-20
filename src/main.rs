@@ -39,7 +39,8 @@ use study_agent::{
         context::ExecutionContext,
         model::{Agent, AgentResult, AgentStatus},
     },
-    constant::{FINAL_ANSWER_TOOL_NAME, GPT_6_LUNA_PRO_MODEL},
+    constant::FINAL_ANSWER_TOOL_NAME,
+    llm::client::gemini_model,
     multi_agent::{
         node::AgentNode,
         workflow::{
@@ -54,7 +55,7 @@ use uuid::Uuid;
 
 fn make_agent(name: &str, instructions: &str, toolbox: ToolBox, max_steps: usize) -> Agent {
     Agent::new(
-        GPT_6_LUNA_PRO_MODEL.to_owned(),
+        gemini_model(),
         vec![instructions.to_owned()],
         Arc::new(toolbox),
     )
@@ -97,17 +98,22 @@ fn report(result: &AgentResult<serde_json::Value>) -> anyhow::Result<()> {
 // ---------- demo 1: sequential ----------
 
 const RESEARCHER_INSTRUCTIONS: &str = "\
-你是研究员。请用中文回答。
-1. 使用搜索工具查找主题的最新资料,不要用相似关键词重复搜索同一个话题。
+你是研究员。请用中文回答。当前日期是 {today}。
+1. 使用搜索工具查找主题的最新资料,优先使用最近一年的资料,不要用相似关键词重复搜索同一个话题。
 2. 最多使用 12 步;接近上限时,基于已有资料直接给出结果。
 3. 只输出要点列表,并在每个要点后标注来源。";
 
 /// composite 专用的研究员指令：限制搜索次数，要求收尾，并标注时效。
 const COMPOSITE_RESEARCHER_INSTRUCTIONS: &str = "\
-你是研究员。请用中文回答。当前时间是 2026 年 11 月。
+你是研究员。请用中文回答。当前日期是 {today}。
 1. 使用搜索工具查找主题的最新资料,优先使用最近一年的资料,不要用相似关键词重复搜索同一个话题。
 2. 最多搜索 4 次;搜索完成后立即基于已有资料输出结果,不要再规划或反思。
 3. 只输出要点列表,并在每个要点后标注来源链接(只使用搜索结果中出现过的 URL)。";
+
+fn researcher_instructions(template: &str) -> String {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    template.replace("{today}", &today)
+}
 
 const WRITER_INSTRUCTIONS: &str = "\
 你是写作者。请用中文,只基于前面研究员提供的要点和来源,写一篇 5 段左右的博客文章。
@@ -127,7 +133,12 @@ async fn run_sequential_demo(prompt: Option<String>) -> anyhow::Result<()> {
         researcher_tools.keys().collect::<Vec<_>>()
     );
 
-    let researcher = make_agent("researcher", RESEARCHER_INSTRUCTIONS, researcher_tools, 8);
+    let researcher = make_agent(
+        "researcher",
+        &researcher_instructions(RESEARCHER_INSTRUCTIONS),
+        researcher_tools,
+        8,
+    );
     let writer = make_agent("writer", WRITER_INSTRUCTIONS, ToolBox::new(), 3);
     let editor = make_agent("editor", EDITOR_INSTRUCTIONS, ToolBox::new(), 3);
 
@@ -274,7 +285,12 @@ async fn run_composite_demo(prompt: Option<String>) -> anyhow::Result<()> {
     // 规划与反思工具会消耗步数，composite 的研究员只需要搜索。
     researcher_tools.remove("create_tasks");
     researcher_tools.remove("reflection");
-    let researcher = make_agent("researcher", COMPOSITE_RESEARCHER_INSTRUCTIONS, researcher_tools, 12);
+    let researcher = make_agent(
+        "researcher",
+        &researcher_instructions(COMPOSITE_RESEARCHER_INSTRUCTIONS),
+        researcher_tools,
+        12,
+    );
 
     // Stage 2: three perspectives at the same time.
     let optimist = make_agent(

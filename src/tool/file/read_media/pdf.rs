@@ -82,12 +82,14 @@ pub async fn analyze_pdf(file_path: &str, query: &str, model: &str) -> anyhow::R
     let request = CreateChatCompletionRequestArgs::default()
         .model(model)
         .messages(vec![message.into()])
-        .max_tokens(1024u32)
+        .max_tokens(2048u32)
         .build()?;
 
-    let client = async_openai::Client::new();
+    let client = crate::llm::client::create_llm_client()?;
 
-    let response = client.chat().create(request).await?;
+    let response =
+        crate::llm::client::retry_llm(|| async { client.chat().create(request.clone()).await })
+            .await?;
 
     response
         .choices

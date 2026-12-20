@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use crate::{
     agent::{
         callback::before_llm_callback::BeforeLlmCallback,
@@ -15,7 +17,7 @@ pub struct ContextOptimizer {
     pub model: String,
     pub token_threshold: usize,
     pub enable_compaction: bool,
-    pub enbale_summarization: bool,
+    pub enable_summarization: bool,
     pub summarization_keep_recent: usize,
 }
 
@@ -25,7 +27,7 @@ impl ContextOptimizer {
             model: model.into(),
             token_threshold: 20_000,
             enable_compaction: false,
-            enbale_summarization: true,
+            enable_summarization: true,
             summarization_keep_recent: 5,
         }
     }
@@ -49,7 +51,7 @@ impl BeforeLlmCallback for ContextOptimizer {
             self.compact(session, llm_request);
         }
         let token_usage = count_token(&self.model, llm_request);
-        if self.enbale_summarization
+        if self.enable_summarization
             && token_usage > self.token_threshold
             && let Err(err) = self.summarize(session, llm_request).await
         {
@@ -58,8 +60,10 @@ impl BeforeLlmCallback for ContextOptimizer {
     }
 }
 
+static BPE: OnceLock<Result<tiktoken_rs::CoreBPE, String>> = OnceLock::new();
+
 pub fn count_token(_model: &str, llm_request: &LlmRequest) -> usize {
-    let bpe = match tiktoken_rs::o200k_base() {
+    let bpe = match BPE.get_or_init(|| tiktoken_rs::o200k_base().map_err(|e| e.to_string())) {
         Ok(bpe) => bpe,
         Err(err) => {
             tracing::warn!("Failed to initialize tokenizer: {err}");

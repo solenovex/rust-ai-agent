@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::{
     agent::context::ExecutionContext,
-    constant,
+    llm::client::gemini_model,
     tool::{
         Tool,
         file::read_media::{audio::analyze_audio, image::analyze_image, pdf::analyze_pdf},
@@ -54,11 +54,11 @@ impl Tool for ReadMediaTool {
 }
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
-const AUDIO_EXTENSIONS: &[&str] = &["mp3", "wav", "m4a", "flac", "ogg", "webm"];
+const AUDIO_EXTENSIONS: &[&str] = &["mp3", "wav"];
 const PDF_EXTENSIONS: &[&str] = &["pdf"];
 
 pub async fn read_media_file(file_path: &str, query: &str) -> anyhow::Result<String> {
-    let model = constant::GPT_6_LUNA_PRO_MODEL;
+    let model = gemini_model();
     let path = Path::new(file_path);
     if !path.exists() {
         anyhow::bail!("Path does not exist: {}", path.display());
@@ -71,11 +71,11 @@ pub async fn read_media_file(file_path: &str, query: &str) -> anyhow::Result<Str
         .to_lowercase();
 
     if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
-        analyze_image(file_path, query, model).await
+        analyze_image(file_path, query, &model).await
     } else if AUDIO_EXTENSIONS.contains(&ext.as_str()) {
-        analyze_audio(file_path, query, model).await
+        analyze_audio(file_path, query, &model).await
     } else if PDF_EXTENSIONS.contains(&ext.as_str()) {
-        analyze_pdf(file_path, query, model).await
+        analyze_pdf(file_path, query, &model).await
     } else {
         anyhow::bail!("Unsupported media format: {}", path.display());
     }

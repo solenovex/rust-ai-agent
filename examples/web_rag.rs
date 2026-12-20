@@ -12,7 +12,7 @@ async fn main() -> anyhow::Result<()> {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    let search_results = tavily_search().await?;
+    let search_results = google_web_search().await?;
     let search_result_text = search_results
         .iter()
         .map(|r| format!("Title: {}\nContent: {}", r.title, r.content))
@@ -69,13 +69,12 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn tavily_search() -> anyhow::Result<Vec<SearchResult>> {
+async fn google_web_search() -> anyhow::Result<Vec<SearchResult>> {
     let web_search_output = search_web(WebSearchArgs {
         query: "2025 Nobel Prize winners".to_owned(),
         max_results: 5u8,
         topic: "general".to_owned(),
         time_range: Some("year".to_owned()),
-        include_raw_content: true,
     })
     .await?;
 

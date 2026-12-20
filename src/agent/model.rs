@@ -9,7 +9,7 @@ use crate::{
             before_tool_callback::BeforeToolCallback,
         },
         context::ExecutionContext,
-        event::{AgentEvent, ContentItem, ToolResult, ToolResultStatus},
+        event::{AgentEvent, ContentItem, Message, ToolResult, ToolResultStatus},
         tool_confirmation::ToolConfirmation,
     },
     constant::{AGENT_NAME, FINAL_ANSWER_TOOL_NAME},
@@ -102,12 +102,7 @@ impl Agent {
             ToolChoice::Auto
         };
 
-        let content_items = context
-            .session
-            .events
-            .iter()
-            .flat_map(|ev| ev.content.iter().cloned())
-            .collect();
+        let content_items = project_events_for_agent(&self.name, &context.session.events);
         let mut llm_request =
             LlmRequest::new(self.instructions.clone(), content_items).with_tool_choice(tool_choice);
 
@@ -130,7 +125,7 @@ impl Agent {
                 .session
                 .state
                 .get("tool_confirmations")
-                .unwrap()
+                .ok_or_else(|| anyhow::anyhow!("missing tool_confirmations in session state"))?
                 .clone(),
         )?;
 
@@ -243,4 +238,123 @@ pub enum AgentStatus {
     Complete,
     PendingConfirmation,
     Error,
+}
+
+pub fn project_events_for_agent(agent_name: &str, events: &[AgentEvent]) -> Vec<ContentItem> {
+    let mut items = Vec::new();
+    for ev in events {
+        if ev.author == "user" || ev.author == agent_name || ev.author == "tool" {
+            items.extend(ev.content.iter().cloned());
+            continue;
+        }
+        // Events from peer agents are presented as user-role context so downstream
+        // agents never receive foreign tool calls or a trailing model turn.
+        for item in &ev.content {
+            match item {
+                ContentItem::Message(msg) => {
+                    items.push(ContentItem::Message(Message::new(
+                        "user".to_owned(),
+                        format!("[{}]:\n{}", ev.author, msg.content),
+                    )));
+                }
+                ContentItem::ToolResult(tr) if tr.name == FINAL_ANSWER_TOOL_NAME => {
+                    items.push(ContentItem::Message(Message::new(
+                        "user".to_owned(),
+                        format!("[{}] ({}):\n{}", ev.author, tr.name, tr.content),
+                    )));
+                }
+                ContentItem::ToolCall(_) | ContentItem::ToolResult(_) => {}
+            }
+        }
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::event::ToolCall;
+
+    #[test]
+    fn project_events_for_agent_projects_peer_outputs_and_preserves_own_events() {
+        let events = vec![
+            AgentEvent::new(
+                "exec-1",
+                "user",
+                vec![ContentItem::Message(Message::new(
+                    "user".to_owned(),
+                    "Write a slogan".to_owned(),
+                ))],
+            ),
+            AgentEvent::new(
+                "exec-1",
+                "researcher",
+                vec![
+                    ContentItem::ToolCall(ToolCall::new(
+                        "c1".to_owned(),
+                        "web_search".to_owned(),
+                        serde_json::json!({"query": "rust"}),
+                    )),
+                    ContentItem::ToolResult(ToolResult::new(
+                        "c1".to_owned(),
+                        "web_search".to_owned(),
+                        ToolResultStatus::Success,
+                        "search hits".to_owned(),
+                    )),
+                    ContentItem::Message(Message::new(
+                        "assistant".to_owned(),
+                        "research summary".to_owned(),
+                    )),
+                    ContentItem::ToolResult(ToolResult::new(
+                        "c2".to_owned(),
+                        FINAL_ANSWER_TOOL_NAME.to_owned(),
+                        ToolResultStatus::Success,
+                        r#"{"score":90}"#.to_owned(),
+                    )),
+                ],
+            ),
+            AgentEvent::new(
+                "exec-1",
+                "reviewer",
+                vec![
+                    ContentItem::ToolCall(ToolCall::new(
+                        "c3".to_owned(),
+                        "reflection".to_owned(),
+                        serde_json::json!({"analysis": "ok"}),
+                    )),
+                    ContentItem::Message(Message::new(
+                        "assistant".to_owned(),
+                        "my own draft".to_owned(),
+                    )),
+                ],
+            ),
+        ];
+
+        let projected = project_events_for_agent("reviewer", &events);
+        assert_eq!(projected.len(), 5);
+
+        match &projected[0] {
+            ContentItem::Message(m) => {
+                assert_eq!(m.role, "user");
+                assert_eq!(m.content, "Write a slogan");
+            }
+            _ => panic!("expected user message"),
+        }
+        match &projected[1] {
+            ContentItem::Message(m) => {
+                assert_eq!(m.role, "user");
+                assert_eq!(m.content, "[researcher]:\nresearch summary");
+            }
+            _ => panic!("expected projected peer message"),
+        }
+        match &projected[2] {
+            ContentItem::Message(m) => {
+                assert_eq!(m.role, "user");
+                assert_eq!(m.content, "[researcher] (final_answer):\n{\"score\":90}");
+            }
+            _ => panic!("expected projected peer final_answer"),
+        }
+        assert!(matches!(&projected[3], ContentItem::ToolCall(tc) if tc.tool_call_id == "c3"));
+        assert!(matches!(&projected[4], ContentItem::Message(m) if m.role == "assistant" && m.content == "my own draft"));
+    }
 }

@@ -54,6 +54,8 @@ pub struct ToolCall {
     pub tool_call_id: String,
     pub name: String,
     pub arguments: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_content: Option<serde_json::Value>,
 }
 
 impl ToolCall {
@@ -62,7 +64,13 @@ impl ToolCall {
             tool_call_id,
             name,
             arguments,
+            extra_content: None,
         }
+    }
+
+    pub fn with_extra_content(mut self, extra_content: Option<serde_json::Value>) -> Self {
+        self.extra_content = extra_content;
+        self
     }
 }
 

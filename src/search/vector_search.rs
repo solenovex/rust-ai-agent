@@ -1,5 +1,5 @@
 use crate::{
-    constant::TEXT_EMBEDDING_3_SMALL_MODEL,
+    llm::client::gemini_embedding_model,
     search::{
         embedding::{embed_text, embed_texts},
         similarity::cosine_similarity,
@@ -18,8 +18,9 @@ pub async fn vector_search(
     top_k: usize,
 ) -> anyhow::Result<Vec<SearchHit>> {
     dotenv::dotenv().ok();
-    let query_embedding = embed_text(query, TEXT_EMBEDDING_3_SMALL_MODEL).await?;
-    let chunks_embedding = embed_texts(chunks, TEXT_EMBEDDING_3_SMALL_MODEL).await?;
+    let model = gemini_embedding_model();
+    let query_embedding = embed_text(query, &model).await?;
+    let chunks_embedding = embed_texts(chunks, &model).await?;
     let mut ranks: Vec<(usize, f32)> = chunks_embedding
         .iter()
         .enumerate()

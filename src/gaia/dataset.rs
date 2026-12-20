@@ -7,7 +7,7 @@ use crate::{
 
 pub async fn load_gaia_level1() -> anyhow::Result<Vec<GaiaRow>> {
     let token = std::env::var(HUGGING_FACE_TOKEN_NAME)?;
-    let client = reqwest::Client::new();
+    let client = crate::llm::client::shared_http_client();
     let response = client
         .get("https://datasets-server.huggingface.co/rows")
         .query(&[
@@ -30,7 +30,7 @@ pub async fn load_gaia_dataset() -> anyhow::Result<Vec<GaiaRow>> {
 
     let mut all_rows = Vec::new();
 
-    let client = reqwest::Client::new();
+    let client = crate::llm::client::shared_http_client();
     let mut offset = 0usize;
     const PAGE_SIZE: usize = 100;
 
@@ -77,7 +77,7 @@ fn remove_cache_dir() -> anyhow::Result<()> {
 pub async fn download_gaia_dataset_attachments() -> anyhow::Result<()> {
     let token = std::env::var(HUGGING_FACE_TOKEN_NAME)?;
 
-    let client = reqwest::Client::new();
+    let client = crate::llm::client::shared_http_client();
     let files = client
         .get("https://huggingface.co/api/datasets/gaia-benchmark/GAIA/tree/main/2023/validation")
         .query(&[("recursive", "true")])

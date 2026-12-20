@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use async_openai::types::chat::{
     ChatCompletionMessageToolCall, ChatCompletionMessageToolCalls, ChatCompletionRequestMessage,
     ChatCompletionRequestToolMessageArgs,
@@ -14,6 +16,7 @@ impl Agent {
     pub async fn act_all(
         &self,
         tool_calls: &[ChatCompletionMessageToolCalls],
+        tool_call_extras: &HashMap<String, serde_json::Value>,
         context: &mut ExecutionContext,
     ) -> anyhow::Result<()> {
         for tool_call in tool_calls {
@@ -27,11 +30,14 @@ impl Agent {
                         context.session.add_event(AgentEvent::new(
                             context.execution_id.clone(),
                             self.name.clone(),
-                            vec![ContentItem::ToolCall(ToolCall::new(
-                                tool_call.id.clone(),
-                                tool_call.function.name.clone(),
-                                arguments.clone(),
-                            ))],
+                            vec![ContentItem::ToolCall(
+                                ToolCall::new(
+                                    tool_call.id.clone(),
+                                    tool_call.function.name.clone(),
+                                    arguments.clone(),
+                                )
+                                .with_extra_content(tool_call_extras.get(&tool_call.id).cloned()),
+                            )],
                         ));
                         context.session.add_pending_tool_call(PendingToolCall::new(
                             tool_call.clone(),
@@ -39,7 +45,7 @@ impl Agent {
                         ));
                         continue;
                     }
-                    self.act(tool_call, context).await?;
+                    self.act(tool_call, tool_call_extras, context).await?;
                 }
                 ChatCompletionMessageToolCalls::Custom(custom_tool_call) => {
                     tracing::info!("Custom tool call not implemented");
@@ -63,21 +69,47 @@ impl Agent {
     async fn act(
         &self,
         tool_call: &ChatCompletionMessageToolCall,
+        tool_call_extras: &HashMap<String, serde_json::Value>,
         context: &mut ExecutionContext,
     ) -> anyhow::Result<ChatCompletionRequestMessage> {
         let tool_call_id = tool_call.id.clone();
         let tool_name = tool_call.function.name.clone();
         let args_json = tool_call.function.arguments.clone();
 
+        let parsed_args = serde_json::from_str::<serde_json::Value>(&args_json);
+        let recorded_args = parsed_args
+            .as_ref()
+            .cloned()
+            .unwrap_or_else(|_| serde_json::Value::String(args_json.clone()));
+
         context.session.add_event(AgentEvent::new(
             context.execution_id.clone(),
             self.name.clone(),
-            vec![ContentItem::ToolCall(ToolCall::new(
-                tool_call_id.clone(),
-                tool_name.clone(),
-                serde_json::from_str(&args_json)?,
-            ))],
+            vec![ContentItem::ToolCall(
+                ToolCall::new(tool_call_id.clone(), tool_name.clone(), recorded_args)
+                    .with_extra_content(tool_call_extras.get(&tool_call_id).cloned()),
+            )],
         ));
+
+        if let Err(parse_err) = parsed_args {
+            let msg = format!("Invalid JSON arguments for tool '{tool_name}': {parse_err}");
+            tracing::warn!("Tool call ({tool_call_id}) {msg}");
+            context.session.add_event(AgentEvent::new(
+                context.execution_id.clone(),
+                self.name.clone(),
+                vec![ContentItem::ToolResult(ToolResult::new(
+                    tool_call_id.clone(),
+                    tool_name,
+                    ToolResultStatus::Error,
+                    msg.clone(),
+                ))],
+            ));
+            return Ok(ChatCompletionRequestToolMessageArgs::default()
+                .tool_call_id(tool_call_id)
+                .content(msg)
+                .build()?
+                .into());
+        }
 
         tracing::info!("Tool call request ({tool_call_id}): {tool_name} with args: {args_json}");
 

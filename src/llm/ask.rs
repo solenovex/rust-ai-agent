@@ -1,21 +1,20 @@
 use anyhow::Context;
-use async_openai::{
-    error::OpenAIError,
-    types::chat::{
-        ChatCompletionRequestMessage, ChatCompletionRequestUserMessageArgs,
-        CreateChatCompletionRequestArgs, ResponseFormat, ResponseFormatJsonSchema,
-    },
+use async_openai::types::chat::{
+    ChatCompletionRequestMessage, ChatCompletionRequestUserMessageArgs,
+    CreateChatCompletionRequestArgs, ResponseFormat, ResponseFormatJsonSchema,
 };
-use backon::{ExponentialBuilder, Retryable};
 use serde::de::DeserializeOwned;
+
+use crate::llm::client::{create_llm_client, retry_llm, sanitize_json_schema};
 
 pub async fn ask<T>(model: &str, prompt: &str) -> anyhow::Result<T>
 where
     T: schemars::JsonSchema + DeserializeOwned,
 {
-    let client = async_openai::Client::new();
+    let client = create_llm_client()?;
 
     let mut schema = serde_json::to_value(schemars::schema_for!(T))?;
+    sanitize_json_schema(&mut schema);
     enforce_strict_schema(&mut schema);
 
     let messages: Vec<ChatCompletionRequestMessage> = vec![
@@ -38,9 +37,7 @@ where
         })
         .build()?;
 
-    let response = (|| async { client.chat().create(request.clone()).await })
-        .retry(ExponentialBuilder::default().with_max_times(3))
-        .when(is_retryable)
+    let response = retry_llm(|| async { client.chat().create(request.clone()).await })
         .await
         .context("LLM request failed")?;
 
@@ -84,16 +81,5 @@ fn enforce_strict_schema(schema: &mut serde_json::Value) {
         }
         serde_json::Value::Array(items) => items.iter_mut().for_each(enforce_strict_schema),
         _ => {}
-    }
-}
-
-fn is_retryable(e: &OpenAIError) -> bool {
-    match e {
-        OpenAIError::Reqwest(_) => true,
-        OpenAIError::ApiError(api) => matches!(
-            api.api_error.r#type.as_deref(),
-            Some("rate_limit_exceeded" | "server_error")
-        ),
-        _ => false,
     }
 }

@@ -32,11 +32,13 @@ pub async fn analyze_image(file_path: &str, query: &str, model: &str) -> anyhow:
     let request = CreateChatCompletionRequestArgs::default()
         .model(model)
         .messages(vec![message.into()])
-        .max_tokens(1024u32)
+        .max_tokens(2048u32)
         .build()?;
 
-    let client = async_openai::Client::new();
-    let response = client.chat().create(request).await?;
+    let client = crate::llm::client::create_llm_client()?;
+    let response =
+        crate::llm::client::retry_llm(|| async { client.chat().create(request.clone()).await })
+            .await?;
 
     response
         .choices

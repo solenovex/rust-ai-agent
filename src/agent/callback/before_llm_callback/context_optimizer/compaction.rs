@@ -25,7 +25,7 @@ static TOOLRESULT_COMPACTION_RULES: LazyLock<HashMap<&'static str, &'static str>
                 "Search results processed. Query: {query}. Re-search if needed.",
             ),
             (
-                "tavily_search",
+                "web_search",
                 "Search results processed. Query: {query}. Re-search if needed.",
             ),
         ])
@@ -59,11 +59,10 @@ impl ContextOptimizer {
                             serde_json::Value::String(rule.to_string()),
                         );
                     }
-                    compacted.push(ContentItem::ToolCall(ToolCall::new(
-                        tool_call_id.clone(),
-                        tc.name.clone(),
-                        compressed_args,
-                    )));
+                    compacted.push(ContentItem::ToolCall(
+                        ToolCall::new(tool_call_id.clone(), tc.name.clone(), compressed_args)
+                            .with_extra_content(tc.extra_content.clone()),
+                    ));
                 } else {
                     compacted.push(ContentItem::ToolCall(tc.clone()));
                 }

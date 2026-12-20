@@ -2,7 +2,7 @@ use async_openai::types::chat::{
     ChatCompletionMessageToolCall, ChatCompletionMessageToolCalls,
     ChatCompletionRequestAssistantMessageArgs, ChatCompletionRequestMessage,
     ChatCompletionRequestSystemMessageArgs, ChatCompletionRequestToolMessageArgs,
-    ChatCompletionRequestUserMessageArgs, FunctionCall,
+    ChatCompletionRequestUserMessageArgs, ChatCompletionRequestUserMessageContent, FunctionCall,
 };
 
 use crate::{agent::event::ContentItem, tool::Tool};
@@ -45,10 +45,17 @@ impl LlmRequest {
     pub fn build_message(&self) -> anyhow::Result<Vec<ChatCompletionRequestMessage>> {
         let mut messages: Vec<ChatCompletionRequestMessage> = Vec::new();
 
-        for instruction in self.instructions.iter() {
+        let combined_instructions = self
+            .instructions
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if !combined_instructions.is_empty() {
             messages.push(
                 ChatCompletionRequestSystemMessageArgs::default()
-                    .content(instruction.to_owned())
+                    .content(combined_instructions)
                     .build()?
                     .into(),
             );
@@ -58,12 +65,24 @@ impl LlmRequest {
             match item {
                 ContentItem::Message(message) => {
                     if message.role == "user" {
-                        messages.push(
-                            ChatCompletionRequestUserMessageArgs::default()
-                                .content(message.content.to_owned())
-                                .build()?
-                                .into(),
-                        );
+                        if let Some(ChatCompletionRequestMessage::User(last)) = messages.last_mut()
+                            && let ChatCompletionRequestUserMessageContent::Text(existing) =
+                                &mut last.content
+                        {
+                            if !message.content.is_empty() {
+                                if !existing.is_empty() {
+                                    existing.push_str("\n\n");
+                                }
+                                existing.push_str(&message.content);
+                            }
+                        } else {
+                            messages.push(
+                                ChatCompletionRequestUserMessageArgs::default()
+                                    .content(message.content.to_owned())
+                                    .build()?
+                                    .into(),
+                            );
+                        }
                     } else {
                         messages.push(
                             ChatCompletionRequestAssistantMessageArgs::default()
@@ -106,6 +125,16 @@ impl LlmRequest {
             }
         }
 
+        // Gemini rejects requests ending on a model/assistant turn.
+        if matches!(messages.last(), Some(ChatCompletionRequestMessage::Assistant(_))) {
+            messages.push(
+                ChatCompletionRequestUserMessageArgs::default()
+                    .content("Please continue.")
+                    .build()?
+                    .into(),
+            );
+        }
+
         Ok(messages)
     }
 }
@@ -115,4 +144,66 @@ pub enum ToolChoice {
     #[default]
     Auto,
     Required,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::event::Message;
+
+    #[test]
+    fn build_message_merges_instructions_and_coalesces_user_messages() -> anyhow::Result<()> {
+        let req = LlmRequest::new(
+            vec!["First rule".to_owned(), "".to_owned(), "Second rule".to_owned()],
+            vec![
+                ContentItem::Message(Message::new("user".to_owned(), "Part 1".to_owned())),
+                ContentItem::Message(Message::new("user".to_owned(), "Part 2".to_owned())),
+            ],
+        );
+
+        let messages = req.build_message()?;
+        assert_eq!(messages.len(), 2);
+
+        match &messages[0] {
+            ChatCompletionRequestMessage::System(sys) => {
+                let text = serde_json::to_value(sys)?;
+                assert_eq!(text["content"], "First rule\n\nSecond rule");
+            }
+            _ => panic!("expected system message"),
+        }
+        match &messages[1] {
+            ChatCompletionRequestMessage::User(user) => {
+                assert_eq!(
+                    user.content,
+                    ChatCompletionRequestUserMessageContent::Text("Part 1\n\nPart 2".to_owned())
+                );
+            }
+            _ => panic!("expected coalesced user message"),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn build_message_appends_user_turn_after_trailing_assistant() -> anyhow::Result<()> {
+        let req = LlmRequest::new(
+            vec![],
+            vec![
+                ContentItem::Message(Message::new("user".to_owned(), "Hello".to_owned())),
+                ContentItem::Message(Message::new("assistant".to_owned(), "Hi there".to_owned())),
+            ],
+        );
+
+        let messages = req.build_message()?;
+        assert_eq!(messages.len(), 3);
+        match &messages[2] {
+            ChatCompletionRequestMessage::User(user) => {
+                assert_eq!(
+                    user.content,
+                    ChatCompletionRequestUserMessageContent::Text("Please continue.".to_owned())
+                );
+            }
+            _ => panic!("expected trailing user continue message"),
+        }
+        Ok(())
+    }
 }

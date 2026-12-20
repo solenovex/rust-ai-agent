@@ -6,7 +6,7 @@ default-run = "study-agent"
 
 [dependencies]
 anyhow = "1.0.104"
-async-openai = { version = "0.42.0", features = ["chat-completion", "embedding"] }
+async-openai = { version = "0.42.0", features = ["chat-completion", "embedding", "byot"] }
 async-trait = "0.1.92"
 backon = "1.6.0"
 base64 = "0.23.1"

@@ -159,11 +159,11 @@ mod memory_manager_tests {
             "user",
             vec![
                 ContentItem::Message(Message::new("user".to_string(), "帮我算一下".to_string())),
-                ContentItem::ToolCall(ToolCall {
-                    tool_call_id: "call-1".to_string(),
-                    name: "calculator".to_string(),
-                    arguments: serde_json::json!({"expr": "1+1"}),
-                }),
+                ContentItem::ToolCall(ToolCall::new(
+                    "call-1".to_string(),
+                    "calculator".to_string(),
+                    serde_json::json!({"expr": "1+1"}),
+                )),
                 ContentItem::ToolResult(ToolResult::new(
                     "call-1".to_string(),
                     "calculator".to_string(),

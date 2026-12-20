@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use rmcp::{
     RoleClient, ServiceExt,
     model::{CallToolRequestParams, Tool},
@@ -12,13 +14,13 @@ pub struct McpClient {
 
 impl McpClient {
     pub async fn connect() -> anyhow::Result<Self> {
-        let service = ()
-            .serve(TokioChildProcess::new(Command::new("cargo").configure(
-                |cmd| {
-                    cmd.args(["run", "--quiet", "--bin", "wikipedia_mcp_server"]);
-                },
-            ))?)
-            .await?;
+        let cmd = match sibling_mcp_binary("wikipedia_mcp_server") {
+            Some(bin_path) => Command::new(bin_path),
+            None => Command::new("cargo").configure(|cmd| {
+                cmd.args(["run", "--quiet", "--bin", "wikipedia_mcp_server"]);
+            }),
+        };
+        let service = ().serve(TokioChildProcess::new(cmd)?).await?;
         Ok(Self { service })
     }
 
@@ -45,4 +47,11 @@ impl McpClient {
 
         Ok(text)
     }
+}
+
+fn sibling_mcp_binary(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin_name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let candidate = exe.parent()?.join(bin_name);
+    candidate.is_file().then_some(candidate)
 }

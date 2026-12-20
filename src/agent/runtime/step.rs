@@ -6,6 +6,7 @@ use crate::{
         context::ExecutionContext,
         event::{AgentEvent, ContentItem, Message, ToolResultStatus},
         model::Agent,
+        runtime::think::ThinkResponse,
     },
     constant::FINAL_ANSWER_TOOL_NAME,
 };
@@ -17,7 +18,10 @@ impl Agent {
         context: &mut ExecutionContext,
     ) -> anyhow::Result<StepResult> {
         let llm_request = self.prepare_llm_request(context).await?;
-        let response = self.think(client, llm_request).await?;
+        let ThinkResponse {
+            response,
+            tool_call_extras,
+        } = self.think(client, llm_request).await?;
         let choice = response
             .choices
             .into_iter()
@@ -26,25 +30,30 @@ impl Agent {
         let finish_reason = choice.finish_reason;
         let response_message = choice.message;
 
-        if let Some(tool_calls) = response_message.tool_calls {
-            self.act_all(&tool_calls, context).await?;
+        if let Some(tool_calls) = response_message
+            .tool_calls
+            .as_deref()
+            .filter(|tcs| !tcs.is_empty())
+        {
+            self.act_all(tool_calls, &tool_call_extras, context).await?;
             if let Some(output) = self.final_answer_output(context) {
                 return Ok(StepResult::Final(output));
             }
-        } else if let Some(content) = response_message.content {
+        } else if let Some(content) = response_message.content.as_deref().filter(|c| !c.is_empty())
+        {
             println!(" AI> {content}");
             context.session.add_event(AgentEvent::new(
                 context.execution_id.clone(),
                 self.name.clone(),
                 vec![ContentItem::Message(Message::new(
                     "assistant".to_owned(),
-                    content.clone(),
+                    content.to_owned(),
                 ))],
             ));
             if self.has_final_answer_tool() {
                 return Ok(StepResult::Continue);
             }
-            return Ok(StepResult::Final(content));
+            return Ok(StepResult::Final(content.to_owned()));
         } else {
             if let Some(refusal) = &response_message.refusal {
                 tracing::warn!("Model refused: {refusal}");

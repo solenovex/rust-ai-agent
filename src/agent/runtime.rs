@@ -18,7 +18,7 @@ impl Agent {
         &self,
         mut context: ExecutionContext,
     ) -> anyhow::Result<AgentResult<serde_json::Value>> {
-        let client = async_openai::Client::new();
+        let client = crate::llm::client::create_llm_client()?;
         loop {
             if context.current_step >= self.max_steps {
                 anyhow::bail!(
